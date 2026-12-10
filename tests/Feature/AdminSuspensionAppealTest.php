@@ -106,7 +106,9 @@ class AdminSuspensionAppealTest extends TestCase
             ->assertOk()
             ->assertSee('Active pending appeal.')
             ->assertSee('Active under review appeal.')
-            ->assertDontSee('Support reports')
+            ->assertSee('Support reports')
+            ->assertSee('Operations')
+            ->assertDontSee('>Buy</span>', false)
             ->assertDontSee('Resolved denied appeal.')
             ->assertDontSee('Resolved approved appeal.');
 

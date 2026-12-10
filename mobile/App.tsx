@@ -224,7 +224,11 @@ export default function App() {
         }
 
         try {
-          await requestJson<UserProfile>('/auth/me');
+          const profile = await requestJson<UserProfile>('/auth/me');
+          if (active && profile.data.role === 'admin') {
+            router.replace('/admin');
+            return;
+          }
           if (active) setAuthChecked(true);
         } catch (issue) {
           const detail = issue instanceof Error ? issue.message : '';

@@ -389,13 +389,18 @@ const fetchFeed = document.querySelector('[data-fetch-feed]');
 
 if (fetchFeed) {
     const requestList = fetchFeed.querySelector('[data-fetch-requests]');
+    const archiveList = fetchFeed.parentElement.querySelector('[data-fetch-archive-list]');
     const fetchStatus = fetchFeed.querySelector('[data-fetch-status]');
     const updatesUrl = new URL(fetchFeed.dataset.updatesUrl, window.location.href);
+    const claimUrlTemplate = fetchFeed.dataset.claimUrlTemplate;
+    const deliveredUrlTemplate = fetchFeed.dataset.deliveredUrlTemplate;
+    const receivedUrlTemplate = fetchFeed.dataset.receivedUrlTemplate;
     const requestIds = new Set(
         Array.from(requestList.querySelectorAll('[data-fetch-request-id]'))
             .map((request) => request.dataset.fetchRequestId),
     );
     let lastId = fetchFeed.dataset.lastId || '0';
+    let lastUpdatedAt = fetchFeed.dataset.lastUpdated;
     let isCheckingForRequests = false;
     let pollTimeout;
 
@@ -405,6 +410,117 @@ if (fetchFeed) {
         element.textContent = text;
 
         return element;
+    };
+
+    const createFetchActionForm = (urlTemplate, fetchRequest, label) => {
+        const form = document.createElement('form');
+        form.method = 'POST';
+        form.action = urlTemplate.replace('__FETCH_ID__', String(fetchRequest.id));
+        const token = document.createElement('input');
+        token.type = 'hidden';
+        token.name = '_token';
+        token.value = document.querySelector('meta[name="csrf-token"]')?.content ?? '';
+        const button = createTextElement('button', 'button', label);
+        button.classList.add('button-navy', 'fetch-claim-button');
+        button.type = 'submit';
+        form.append(token, button);
+        return form;
+    };
+
+    const updateFetchRequestAction = (article, fetchRequest) => {
+        const action = article.querySelector('[data-fetch-request-action]');
+        if (!action) return;
+
+        action.replaceChildren();
+        article.dataset.transactionOpen = fetchRequest.claimed_by && !fetchRequest.received_at ? 'true' : 'false';
+
+        if (fetchRequest.received_at) {
+            action.append(createTextElement('span', 'fetch-claim-status', 'Order received — request complete'));
+            return;
+        }
+
+        if (fetchRequest.delivered_at) {
+            if (fetchRequest.can_confirm_received) {
+                action.append(createFetchActionForm(receivedUrlTemplate, fetchRequest, 'Order received'));
+            } else {
+                const label = fetchRequest.is_claimant
+                    ? 'Item delivered — waiting for requester confirmation'
+                    : 'Item delivered';
+                action.append(createTextElement('span', 'fetch-claim-status', label));
+            }
+            return;
+        }
+
+        if (fetchRequest.claimed_by) {
+            if (fetchRequest.can_mark_delivered) {
+                action.append(createFetchActionForm(deliveredUrlTemplate, fetchRequest, 'Item delivered'));
+            } else {
+                const label = fetchRequest.is_owner
+                    ? `Waiting for ${fetchRequest.claimed_by.name} to deliver the item`
+                    : `Claimed by ${fetchRequest.claimed_by.name}`;
+                action.append(createTextElement('span', 'fetch-claim-status', label));
+            }
+            return;
+        }
+
+        if (fetchRequest.can_claim) {
+            action.append(createFetchActionForm(claimUrlTemplate, fetchRequest, 'Claim this fetch'));
+        }
+    };
+
+    const updateExistingFetchRequest = (fetchRequest) => {
+        const article = requestList.querySelector(`[data-fetch-request-id="${String(fetchRequest.id)}"]`);
+        if (article) updateFetchRequestAction(article, fetchRequest);
+
+        if (!fetchRequest.received_at) return;
+
+        if (!fetchRequest.is_owner) {
+            article?.remove();
+            requestIds.delete(String(fetchRequest.id));
+            showEmptyState();
+            return;
+        }
+
+        archiveList.querySelector('[data-fetch-archive-empty]')?.remove();
+
+        if (article) {
+            article.classList.add('fetch-archive-card');
+            archiveList.prepend(article);
+            showEmptyState();
+            return;
+        }
+
+        if (archiveList.querySelector(`[data-fetch-request-id="${String(fetchRequest.id)}"]`)) return;
+
+        const archivedArticle = document.createElement('article');
+        archivedArticle.classList.add('listing-card', 'fetch-request-card', 'fetch-archive-card');
+        archivedArticle.dataset.fetchRequestId = String(fetchRequest.id);
+
+        const heading = document.createElement('div');
+        heading.classList.add('fetch-request-heading');
+        const requesterInfo = document.createElement('div');
+        requesterInfo.append(
+            createTextElement('h3', 'fetch-request-title', fetchRequest.item_name),
+            createTextElement('p', 'fetch-requester', `Fetched by ${fetchRequest.claimed_by?.name ?? 'another student'}`),
+        );
+        heading.append(requesterInfo, createTextElement('span', 'fetch-claim-status', 'Order received — request complete'));
+
+        const details = createTextElement('p', 'fetch-request-details', fetchRequest.details);
+        const meta = document.createElement('div');
+        meta.classList.add('fetch-request-meta');
+        const delivery = document.createElement('span');
+        delivery.append('Deliver to ', createTextElement('strong', 'fetch-delivery-location', fetchRequest.delivery_location));
+        const receivedAt = new Date(fetchRequest.received_at);
+        const receivedTime = createTextElement(
+            'time',
+            'fetch-expiry',
+            `Received ${Number.isNaN(receivedAt.getTime()) ? '' : receivedAt.toLocaleString()}`,
+        );
+        receivedTime.dateTime = fetchRequest.received_at;
+        meta.append(delivery, receivedTime);
+
+        archivedArticle.append(heading, details, meta);
+        archiveList.prepend(archivedArticle);
     };
 
     const showEmptyState = () => {
@@ -424,7 +540,7 @@ if (fetchFeed) {
         requestList.querySelectorAll('[data-fetch-request-id]').forEach((request) => {
             const expiresAt = Date.parse(request.dataset.expiresAt);
 
-            if (Number.isFinite(expiresAt) && expiresAt <= Date.now()) {
+            if (Number.isFinite(expiresAt) && expiresAt <= Date.now() && request.dataset.transactionOpen !== 'true') {
                 requestIds.delete(request.dataset.fetchRequestId);
                 request.remove();
             }
@@ -465,7 +581,11 @@ if (fetchFeed) {
         expiresAt.dateTime = fetchRequest.expires_at;
         meta.append(delivery, expiresAt);
 
-        article.append(heading, details, meta);
+        const action = document.createElement('div');
+        action.classList.add('fetch-request-action');
+        action.dataset.fetchRequestAction = '';
+        article.append(heading, details, meta, action);
+        updateFetchRequestAction(article, fetchRequest);
         requestList.querySelector('[data-fetch-empty]')?.remove();
         requestList.prepend(article);
         requestIds.add(requestId);
@@ -484,6 +604,7 @@ if (fetchFeed) {
 
         try {
             updatesUrl.searchParams.set('after', lastId);
+            updatesUrl.searchParams.set('changed_after', lastUpdatedAt);
             const response = await fetch(updatesUrl, {
                 headers: { Accept: 'application/json' },
                 credentials: 'same-origin',
@@ -500,6 +621,12 @@ if (fetchFeed) {
             }
 
             payload.data.forEach(addFetchRequest);
+            if (Array.isArray(payload.changed)) {
+                payload.changed.forEach(updateExistingFetchRequest);
+            }
+            if (typeof payload.server_time === 'string') {
+                lastUpdatedAt = payload.server_time;
+            }
             if (fetchStatus) fetchStatus.textContent = 'Live updates are on.';
         } catch (error) {
             if (fetchStatus) fetchStatus.textContent = 'Connection interrupted. Retrying for new requests…';

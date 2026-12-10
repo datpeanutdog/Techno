@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\SupportReport;
 use App\Models\SuspensionAppeal;
 use App\Models\User;
+use App\Support\AdminDashboardData;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -14,6 +15,11 @@ use Illuminate\Validation\Rule;
 
 class AdminController extends Controller
 {
+    public function dashboard(): JsonResponse
+    {
+        return response()->json(['data' => AdminDashboardData::make()]);
+    }
+
     public function users(Request $request): JsonResponse
     {
         $users = User::query()

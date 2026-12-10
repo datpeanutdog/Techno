@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Listing;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Tests\TestCase;
 
 class MarketplaceApiTest extends TestCase
@@ -240,5 +241,64 @@ class MarketplaceApiTest extends TestCase
         $this->actingAs($owner, 'sanctum')->deleteJson('/api/my-listings/'.$listing->id)
             ->assertOk();
         $this->assertDatabaseMissing('listings', ['id' => $listing->id]);
+    }
+
+    public function test_mobile_listing_price_cooldown_does_not_block_other_edits(): void
+    {
+        $this->travelTo(Carbon::parse('2026-01-01 12:00:00'));
+        $owner = User::factory()->create();
+        $listing = $owner->listings()->create([
+            'title' => 'Mobile textbook',
+            'description' => 'Original details.',
+            'price' => 100,
+            'type' => 'sale',
+            'category' => 'Books & Notes',
+            'location' => 'Main campus',
+            'seller_name' => $owner->name,
+            'seller_initials' => 'OW',
+        ]);
+        $lockedUntil = $listing->price_locked_until;
+
+        $this->actingAs($owner, 'sanctum')
+            ->getJson('/api/my-listings/'.$listing->id)
+            ->assertOk()
+            ->assertJsonPath('data.price_locked_until', $lockedUntil->toJSON());
+
+        $priceChange = [
+            'title' => 'Changed title',
+            'description' => 'Changed details.',
+            'price' => 125,
+            'type' => 'rent',
+            'rent_period' => 'week',
+            'category' => 'Books & Notes',
+            'location' => 'Library entrance',
+        ];
+        $this->actingAs($owner, 'sanctum')
+            ->putJson('/api/my-listings/'.$listing->id, $priceChange)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('price');
+
+        $this->assertDatabaseHas('listings', [
+            'id' => $listing->id,
+            'title' => 'Mobile textbook',
+            'price' => '100.00',
+            'type' => 'sale',
+        ]);
+
+        $priceChange['price'] = 100;
+        $this->actingAs($owner, 'sanctum')
+            ->putJson('/api/my-listings/'.$listing->id, $priceChange)
+            ->assertOk()
+            ->assertJsonPath('data.type', 'rent')
+            ->assertJsonPath('data.price', '100.00');
+        $this->assertTrue($lockedUntil->equalTo($listing->fresh()->price_locked_until));
+
+        $this->travelTo($lockedUntil);
+        $priceChange['price'] = 125;
+        $this->actingAs($owner, 'sanctum')
+            ->putJson('/api/my-listings/'.$listing->id, $priceChange)
+            ->assertOk()
+            ->assertJsonPath('data.price', '125.00');
+        $this->assertTrue(now()->addDay()->equalTo($listing->fresh()->price_locked_until));
     }
 }

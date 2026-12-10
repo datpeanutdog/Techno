@@ -41,9 +41,11 @@ export default function SellScreen() {
   const [loadingListing, setLoadingListing] = useState(true);
   const [listing, setListing] = useState<Listing | null>(null);
   const [error, setError] = useState('');
+  const [priceLockedUntil, setPriceLockedUntil] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
+    let priceLockTimeout: ReturnType<typeof setTimeout> | undefined;
     void (async () => {
       if (!await getAuthToken()) {
         router.replace({ pathname: '/account', params: { returnTo: 'sell' } });
@@ -60,6 +62,14 @@ export default function SellScreen() {
         if (!active) return;
         const current = result.data;
         setListing(current);
+        const priceLock = current.price_locked_until;
+        const priceLockTimestamp = priceLock ? Date.parse(priceLock) : Number.NaN;
+        if (priceLock && priceLockTimestamp > Date.now()) {
+          setPriceLockedUntil(new Date(priceLock).toLocaleString());
+          priceLockTimeout = setTimeout(() => setPriceLockedUntil(null), priceLockTimestamp - Date.now());
+        } else {
+          setPriceLockedUntil(null);
+        }
         title.current = current.title;
         description.current = current.description;
         price.current = String(current.price);
@@ -76,7 +86,10 @@ export default function SellScreen() {
       }
     })();
 
-    return () => { active = false; };
+    return () => {
+      active = false;
+      if (priceLockTimeout) clearTimeout(priceLockTimeout);
+    };
   }, [editId]);
 
   const pickImage = async () => {
@@ -236,14 +249,20 @@ export default function SellScreen() {
                 <View style={styles.priceInput}>
                   <Text style={styles.currencySign}>₱</Text>
                   <TextInput
+                    editable={!priceLockedUntil}
                     keyboardType="decimal-pad"
                     defaultValue={listing ? String(listing.price) : undefined}
                     onChangeText={(value) => { price.current = value; }}
                     placeholder="0"
                     placeholderTextColor={COLORS.placeholder}
-                    style={styles.priceField}
+                    style={[styles.priceField, priceLockedUntil ? { opacity: 0.6 } : null]}
                   />
                 </View>
+                {priceLockedUntil ? (
+                  <Text style={styles.formSubheading}>
+                    Price changes are locked until {priceLockedUntil}. You can still edit all other listing details.
+                  </Text>
+                ) : null}
               </View>
               {type === 'rent' ? (
                 <View style={styles.formHalf}>

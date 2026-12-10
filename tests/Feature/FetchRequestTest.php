@@ -190,6 +190,156 @@ class FetchRequestTest extends TestCase
         $this->assertDatabaseCount('fetch_requests', 0);
     }
 
+    public function test_another_user_can_claim_a_live_fetch_request_once(): void
+    {
+        $requester = User::factory()->create(['name' => 'Jamie Lee']);
+        $fetchRequest = $requester->fetchRequests()->create([
+            'item_name' => 'Bluebook',
+            'details' => 'Needed for class.',
+            'delivery_location' => 'Main library',
+            'expires_at' => now()->addHour(),
+        ]);
+        $helper = User::factory()->create(['name' => 'Taylor Park']);
+
+        $this->actingAs($helper)
+            ->post(route('fetch.requests.claim', $fetchRequest))
+            ->assertRedirect(route('fetch.index'))
+            ->assertSessionHas('status', 'You claimed this fetch request. The requester can now see your name.');
+
+        $this->assertDatabaseHas('fetch_requests', [
+            'id' => $fetchRequest->id,
+            'claimed_by_id' => $helper->id,
+        ]);
+
+        $this->actingAs($requester)
+            ->get(route('fetch.index'))
+            ->assertOk()
+            ->assertSee('Waiting for Taylor Park to deliver the item')
+            ->assertDontSee('Claim this fetch');
+
+        $this->actingAs($requester)
+            ->getJson(route('fetch.requests.updates', [
+                'after' => $fetchRequest->id,
+                'changed_after' => now()->subMinute()->toIso8601String(),
+            ]))
+            ->assertOk()
+            ->assertJsonPath('changed.0.claimed_by.id', $helper->id);
+
+        $this->actingAs(User::factory()->create())
+            ->from(route('fetch.index'))
+            ->post(route('fetch.requests.claim', $fetchRequest))
+            ->assertRedirect(route('fetch.index'))
+            ->assertSessionHasErrors(['claim' => 'This fetch request has already been claimed.']);
+    }
+
+    public function test_a_user_cannot_claim_their_own_or_expired_fetch_request(): void
+    {
+        $requester = User::factory()->create();
+        $ownRequest = $requester->fetchRequests()->create([
+            'item_name' => 'Own request',
+            'details' => 'Not claimable by its owner.',
+            'delivery_location' => 'Campus',
+            'expires_at' => now()->addHour(),
+        ]);
+        $expiredRequest = User::factory()->create()->fetchRequests()->create([
+            'item_name' => 'Expired request',
+            'details' => 'No longer available.',
+            'delivery_location' => 'Campus',
+            'expires_at' => now()->subMinute(),
+        ]);
+
+        $this->actingAs($requester)
+            ->from(route('fetch.index'))
+            ->post(route('fetch.requests.claim', $ownRequest))
+            ->assertSessionHasErrors(['claim' => 'You cannot claim your own fetch request.']);
+
+        $this->actingAs(User::factory()->create())
+            ->from(route('fetch.index'))
+            ->post(route('fetch.requests.claim', $expiredRequest))
+            ->assertSessionHasErrors(['claim' => 'This fetch request is no longer available.']);
+
+        $this->assertDatabaseCount('fetch_requests', 2);
+        $this->assertDatabaseHas('fetch_requests', ['id' => $ownRequest->id, 'claimed_by_id' => null]);
+        $this->assertDatabaseHas('fetch_requests', ['id' => $expiredRequest->id, 'claimed_by_id' => null]);
+    }
+
+    public function test_fetch_delivery_and_receipt_are_confirmed_by_the_correct_users(): void
+    {
+        $requester = User::factory()->create(['name' => 'Jamie Lee']);
+        $fetchRequest = $requester->fetchRequests()->create([
+            'item_name' => 'Bluebook',
+            'details' => 'Needed for class.',
+            'delivery_location' => 'Main library',
+            'expires_at' => now()->addHour(),
+        ]);
+        $helper = User::factory()->create(['name' => 'Taylor Park']);
+        $fetchRequest->claimBy($helper);
+
+        $this->actingAs($requester)
+            ->from(route('fetch.index'))
+            ->post(route('fetch.requests.delivered', $fetchRequest))
+            ->assertSessionHasErrors(['delivery' => 'Only the person who claimed this fetch can mark it delivered.']);
+
+        $this->actingAs($helper)
+            ->get(route('fetch.index'))
+            ->assertOk()
+            ->assertSee('Item delivered')
+            ->assertSee(route('fetch.requests.delivered', $fetchRequest), false);
+
+        $this->actingAs($helper)
+            ->post(route('fetch.requests.delivered', $fetchRequest))
+            ->assertSessionHas('status', 'Marked as delivered. The requester can confirm receipt.');
+
+        $this->assertNotNull($fetchRequest->fresh()->delivered_at);
+        $this->actingAs($requester)
+            ->get(route('fetch.index'))
+            ->assertOk()
+            ->assertSee('Order received')
+            ->assertSee(route('fetch.requests.received', $fetchRequest), false);
+
+        $this->actingAs($requester)
+            ->post(route('fetch.requests.received', $fetchRequest))
+            ->assertSessionHas('status', 'Receipt confirmed. This fetch request is complete.');
+
+        $this->assertNotNull($fetchRequest->fresh()->received_at);
+        $this->actingAs($requester)
+            ->get(route('fetch.index'))
+            ->assertOk()
+            ->assertSee('Completed Fetch archive')
+            ->assertSee('Order received — request complete');
+    }
+
+    public function test_fetch_archive_contains_only_the_signed_in_posters_completed_requests(): void
+    {
+        $requester = User::factory()->create();
+        $helper = User::factory()->create(['name' => 'Taylor Park']);
+        $completed = $requester->fetchRequests()->create([
+            'item_name' => 'Archived bluebook',
+            'details' => 'Already received.',
+            'delivery_location' => 'Main library',
+        ]);
+        $completed->claimBy($helper);
+        $completed->markDeliveredBy($helper);
+        $completed->markReceivedBy($requester);
+
+        $anotherRequester = User::factory()->create();
+        $anotherCompleted = $anotherRequester->fetchRequests()->create([
+            'item_name' => 'Another poster archive item',
+            'details' => 'Not visible in this poster archive.',
+            'delivery_location' => 'Student center',
+        ]);
+        $anotherCompleted->claimBy(User::factory()->create());
+        $anotherCompleted->markDeliveredBy($anotherCompleted->claimedBy);
+        $anotherCompleted->markReceivedBy($anotherRequester);
+
+        $this->actingAs($requester)
+            ->get(route('fetch.index'))
+            ->assertOk()
+            ->assertSee('Archived bluebook')
+            ->assertSee('Fetched by Taylor Park')
+            ->assertDontSee('Another poster archive item');
+    }
+
     public function test_fetch_board_and_updates_require_a_signed_in_account(): void
     {
         $this->get(route('fetch.index'))->assertRedirect(route('login'));

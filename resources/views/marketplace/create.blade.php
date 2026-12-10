@@ -3,6 +3,7 @@
 @section('title', (isset($listing) ? 'Edit your listing' : 'Post a campus find').' — Pasabuy')
 
 @section('content')
+    @php($priceLocked = isset($listing) && $listing->price_locked_until?->isFuture())
     <div class="create-shell">
         <a class="back-link" href="{{ route('marketplace.index') }}">← Back to the marketplace</a>
         <div class="create-layout">
@@ -29,8 +30,12 @@
 
                 <div class="form-row">
                     <div>
-                        <label class="form-label" for="price">Price in pesos <span>*</span></label>
-                        <div class="price-input"><span>₱</span><input id="price" name="price" type="number" min="1" step="0.01" value="{{ old('price', $listing->price ?? '') }}" placeholder="0.00" required></div>
+                        <label class="form-label" for="price">Price in pesos @if ($priceLocked)<span class="optional-label">(locked)</span>@else<span>*</span>@endif</label>
+                        <div class="price-input"><span>₱</span><input id="price" @if ($priceLocked) disabled @endif name="{{ $priceLocked ? '' : 'price' }}" type="number" min="1" step="0.01" value="{{ $priceLocked ? $listing->price : old('price', $listing->price ?? '') }}" placeholder="0.00" @unless ($priceLocked) required @endunless></div>
+                        @if ($priceLocked)
+                            <input type="hidden" name="price" value="{{ $listing->price }}">
+                            <p class="form-help">Price changes are on cooldown until {{ $listing->price_locked_until->format('M j, Y \a\t g:i A') }}. You can still update the rest of the listing.</p>
+                        @endif
                     </div>
                     <div>
                         <label class="form-label" for="type">Sell or rent? <span>*</span></label>
@@ -75,7 +80,6 @@
 
                 <label class="form-label" for="location">Campus or pickup area <span>*</span></label>
                 <input class="form-control" id="location" name="location" value="{{ old('location', $listing->location ?? '') }}" maxlength="100" placeholder="For example, main campus or campus library" required>
-                <p class="form-help">Posted by {{ auth()->user()->name }} from your Pasabuy account.</p>
 
                 <label class="form-label" for="image">Upload a photo <span class="optional-label">optional</span></label>
                 <input class="form-control" id="image" name="image" type="file" accept="image/jpeg,image/png,image/webp">

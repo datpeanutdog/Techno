@@ -23,6 +23,8 @@ class FetchRequest extends Model
         return [
             'budget' => 'decimal:2',
             'expires_at' => 'datetime',
+            'delivered_at' => 'datetime',
+            'received_at' => 'datetime',
         ];
     }
 
@@ -31,18 +33,91 @@ class FetchRequest extends Model
         return $this->belongsTo(User::class);
     }
 
+    public function claimedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'claimed_by_id');
+    }
+
+    public function claimBy(User $user): bool
+    {
+        $claimedAt = now();
+        $claimed = static::query()
+            ->live()
+            ->whereKey($this->getKey())
+            ->where('user_id', '!=', $user->id)
+            ->whereNull('claimed_by_id')
+            ->update([
+                'claimed_by_id' => $user->id,
+                'updated_at' => $claimedAt,
+            ]);
+
+        if ($claimed === 1) {
+            $this->claimed_by_id = $user->id;
+            $this->updated_at = $claimedAt;
+        }
+
+        return $claimed === 1;
+    }
+
+    public function markDeliveredBy(User $user): bool
+    {
+        $deliveredAt = now();
+        $updated = static::query()
+            ->whereKey($this->getKey())
+            ->where('claimed_by_id', $user->id)
+            ->whereNull('delivered_at')
+            ->whereNull('received_at')
+            ->update([
+                'delivered_at' => $deliveredAt,
+                'updated_at' => $deliveredAt,
+            ]);
+
+        if ($updated === 1) {
+            $this->delivered_at = $deliveredAt;
+            $this->updated_at = $deliveredAt;
+        }
+
+        return $updated === 1;
+    }
+
+    public function markReceivedBy(User $user): bool
+    {
+        $receivedAt = now();
+        $updated = static::query()
+            ->whereKey($this->getKey())
+            ->where('user_id', $user->id)
+            ->whereNotNull('claimed_by_id')
+            ->whereNotNull('delivered_at')
+            ->whereNull('received_at')
+            ->update([
+                'received_at' => $receivedAt,
+                'updated_at' => $receivedAt,
+            ]);
+
+        if ($updated === 1) {
+            $this->received_at = $receivedAt;
+            $this->updated_at = $receivedAt;
+        }
+
+        return $updated === 1;
+    }
+
     #[Scope]
     protected function live(Builder $query): void
     {
         $now = now();
 
-        $query->where(function (Builder $query) use ($now): void {
-            $query->where('expires_at', '>', $now)
-                ->orWhere(function (Builder $query) use ($now): void {
-                    $query->whereNull('expires_at')
-                        ->where('created_at', '>', $now->copy()->subDay());
-                });
-        });
+        $query->whereNull('received_at')
+            ->where(function (Builder $query) use ($now): void {
+                $query->where('expires_at', '>', $now)
+                    ->orWhere(function (Builder $query) use ($now): void {
+                        $query->whereNull('expires_at')
+                            ->where('created_at', '>', $now->copy()->subDay());
+                    })
+                    ->orWhere(function (Builder $query): void {
+                        $query->whereNotNull('claimed_by_id');
+                    });
+            });
     }
 
     public function effectiveExpiresAt(): Carbon

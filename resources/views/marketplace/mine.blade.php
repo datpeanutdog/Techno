@@ -13,6 +13,9 @@
                     <span class="listing-category">{{ $listing->category }} · {{ $listing->type === 'rent' ? 'For rent' : 'For sale' }}</span>
                     <h2><a href="{{ route('listings.show', $listing) }}">{{ $listing->title }}</a></h2>
                     <p>₱{{ number_format((float) $listing->price, 2) }} · {{ $listing->location }}</p>
+                    @if ($listing->price_locked_until?->isFuture())
+                        <p class="listing-added">Price locked until {{ $listing->price_locked_until->format('M j, Y \a\t g:i A') }}</p>
+                    @endif
                     <time class="listing-added" datetime="{{ $listing->created_at->toIso8601String() }}" title="{{ $listing->created_at->format('M j, Y \a\t g:i A') }}">Listed {{ $listing->created_at->diffForHumans() }}</time>
                 </div>
                 <div class="my-listing-actions">

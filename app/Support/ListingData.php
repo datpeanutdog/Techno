@@ -7,6 +7,7 @@ use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class ListingData
 {
@@ -28,6 +29,20 @@ class ListingData
             'remove_image' => ['nullable', 'boolean'],
             'condition' => ['nullable', 'in:Brand new,Like new,Good,Fair'],
         ]);
+
+        if ($listing) {
+            $priceChanged = number_format((float) $data['price'], 2, '.', '') !== number_format((float) $listing->price, 2, '.', '');
+
+            if ($priceChanged && $listing->price_locked_until?->isFuture()) {
+                throw ValidationException::withMessages([
+                    'price' => 'This price is locked until '.$listing->price_locked_until->format('M j, Y \a\t g:i A').'.',
+                ]);
+            }
+
+            if (! $priceChanged) {
+                $data['price'] = $listing->price;
+            }
+        }
 
         unset($data['image'], $data['remove_image']);
 

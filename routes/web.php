@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AccountController;
 use App\Http\Controllers\Admin\SupportReportController as AdminSupportReportController;
+use App\Http\Controllers\Admin\DashboardController as AdminDashboardController;
 use App\Http\Controllers\Admin\SuspensionAppealController as AdminSuspensionAppealController;
 use App\Http\Controllers\Admin\UserController as AdminUserController;
 use App\Http\Controllers\ConversationController;
@@ -25,7 +26,9 @@ Route::middleware('guest')->group(function (): void {
     Route::post('/reset-password', [AccountController::class, 'resetPassword'])->middleware('throttle:5,1')->name('password.update');
 });
 
-Route::get('/', [MarketplaceController::class, 'index'])->name('marketplace.index');
+Route::get('/', [MarketplaceController::class, 'index'])
+    ->middleware('marketplace.access')
+    ->name('marketplace.index');
 Route::get('/support', [SupportReportController::class, 'index'])->name('support.reports.index');
 Route::post('/support', [SupportReportController::class, 'storeContact'])
     ->middleware('throttle:5,1')
@@ -33,7 +36,9 @@ Route::post('/support', [SupportReportController::class, 'storeContact'])
 
 Route::middleware('auth')->group(function (): void {
     Route::post('/logout', [AccountController::class, 'logout'])->name('logout');
-    Route::get('/sellers/{user}', [SellerController::class, 'show'])->name('sellers.show');
+    Route::get('/sellers/{user}', [SellerController::class, 'show'])
+        ->middleware('marketplace.access')
+        ->name('sellers.show');
 });
 
 Route::middleware('auth')->group(function (): void {
@@ -46,14 +51,28 @@ Route::middleware('auth')->group(function (): void {
 });
 
 Route::middleware(['auth', 'account.active'])->group(function (): void {
-    Route::get('/fetch', [FetchRequestController::class, 'index'])->name('fetch.index');
+    Route::get('/admin/dashboard', [AdminDashboardController::class, 'index'])
+        ->middleware('can:manage-users')
+        ->name('admin.dashboard');
+
+    Route::get('/fetch', [FetchRequestController::class, 'index'])->middleware('marketplace.access')->name('fetch.index');
     Route::get('/fetch/requests/create', [FetchRequestController::class, 'create'])
+        ->middleware('marketplace.access')
         ->name('fetch.requests.create');
     Route::post('/fetch/requests', [FetchRequestController::class, 'store'])
-        ->middleware('throttle:10,1')
+        ->middleware(['throttle:10,1', 'marketplace.access'])
         ->name('fetch.requests.store');
+    Route::post('/fetch/requests/{fetchRequest}/claim', [FetchRequestController::class, 'claim'])
+        ->middleware(['throttle:10,1', 'marketplace.access'])
+        ->name('fetch.requests.claim');
+    Route::post('/fetch/requests/{fetchRequest}/delivered', [FetchRequestController::class, 'markDelivered'])
+        ->middleware(['throttle:10,1', 'marketplace.access'])
+        ->name('fetch.requests.delivered');
+    Route::post('/fetch/requests/{fetchRequest}/received', [FetchRequestController::class, 'markReceived'])
+        ->middleware(['throttle:10,1', 'marketplace.access'])
+        ->name('fetch.requests.received');
     Route::get('/fetch/updates', [FetchRequestController::class, 'updates'])
-        ->middleware('throttle:30,1')
+        ->middleware(['throttle:30,1', 'marketplace.access'])
         ->name('fetch.requests.updates');
 
     Route::post('/presence/heartbeat', [PresenceController::class, 'heartbeat'])
@@ -69,36 +88,39 @@ Route::middleware(['auth', 'account.active'])->group(function (): void {
         });
 
     Route::post('/sellers/{user}/reviews', [SellerController::class, 'review'])
-        ->middleware('throttle:5,1')
+        ->middleware(['throttle:5,1', 'marketplace.access'])
         ->name('sellers.reviews.store');
     Route::get('/profile', [AccountController::class, 'editProfile'])->name('profile.edit');
     Route::put('/profile', [AccountController::class, 'updateProfile'])->name('profile.update');
     Route::get('/settings', [AccountController::class, 'editSettings'])->name('settings.index');
     Route::post('/saved-listings/{listing}', [MarketplaceController::class, 'saveListing'])
+        ->middleware('marketplace.access')
         ->name('saved-listings.store');
     Route::delete('/saved-listings/{listing}', [MarketplaceController::class, 'unsaveListing'])
+        ->middleware('marketplace.access')
         ->name('saved-listings.destroy');
-    Route::get('/my-listings', [MarketplaceController::class, 'myListings'])->name('my-listings');
-    Route::get('/my-listings/{listing}/edit', [MarketplaceController::class, 'edit'])->name('my-listings.edit');
-    Route::put('/my-listings/{listing}', [MarketplaceController::class, 'update'])->name('my-listings.update');
-    Route::delete('/my-listings/{listing}', [MarketplaceController::class, 'destroy'])->name('my-listings.destroy');
-    Route::get('/listings/create', [MarketplaceController::class, 'create'])->name('listings.create');
-    Route::post('/listings', [MarketplaceController::class, 'store'])->middleware('throttle:10,1')->name('listings.store');
-    Route::get('/messages', [ConversationController::class, 'index'])->name('conversations.index');
-    Route::get('/messages/{conversation}', [ConversationController::class, 'show'])->name('conversations.show');
+    Route::get('/my-listings', [MarketplaceController::class, 'myListings'])->middleware('marketplace.access')->name('my-listings');
+    Route::get('/my-listings/{listing}/edit', [MarketplaceController::class, 'edit'])->middleware('marketplace.access')->name('my-listings.edit');
+    Route::put('/my-listings/{listing}', [MarketplaceController::class, 'update'])->middleware('marketplace.access')->name('my-listings.update');
+    Route::delete('/my-listings/{listing}', [MarketplaceController::class, 'destroy'])->middleware('marketplace.access')->name('my-listings.destroy');
+    Route::get('/listings/create', [MarketplaceController::class, 'create'])->middleware('marketplace.access')->name('listings.create');
+    Route::post('/listings', [MarketplaceController::class, 'store'])->middleware(['throttle:10,1', 'marketplace.access'])->name('listings.store');
+    Route::get('/messages', [ConversationController::class, 'index'])->middleware('marketplace.access')->name('conversations.index');
+    Route::get('/messages/{conversation}', [ConversationController::class, 'show'])->middleware('marketplace.access')->name('conversations.show');
     Route::get('/messages/{conversation}/updates', [MessageController::class, 'updates'])
-        ->middleware('throttle:60,1')
+        ->middleware(['throttle:60,1', 'marketplace.access'])
         ->name('conversations.messages.updates');
     Route::get('/messages/{conversation}/presence', [MessageController::class, 'presence'])
-        ->middleware('throttle:60,1')
+        ->middleware(['throttle:60,1', 'marketplace.access'])
         ->name('conversations.presence');
     Route::get('/listings/{listing:slug}/message', [MarketplaceController::class, 'messageSeller'])
+        ->middleware('marketplace.access')
         ->name('listings.messages.create');
     Route::post('/listings/{listing:slug}/messages', [ConversationController::class, 'store'])
-        ->middleware('throttle:20,1')
+        ->middleware(['throttle:20,1', 'marketplace.access'])
         ->name('listings.messages.store');
     Route::post('/messages/{conversation}/messages', [MessageController::class, 'store'])
-        ->middleware('throttle:30,1')
+        ->middleware(['throttle:30,1', 'marketplace.access'])
         ->name('conversations.messages.store');
     Route::get('/support/reports', [SupportReportController::class, 'create'])->name('support.reports.create');
     Route::post('/support/reports', [SupportReportController::class, 'store'])
@@ -135,5 +157,5 @@ Route::middleware(['auth', 'account.active'])->group(function (): void {
 });
 
 Route::get('/listings/{listing:slug}', [MarketplaceController::class, 'show'])
-    ->middleware('auth')
+    ->middleware(['auth', 'marketplace.access'])
     ->name('listings.show');

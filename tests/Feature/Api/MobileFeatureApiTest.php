@@ -61,6 +61,93 @@ class MobileFeatureApiTest extends TestCase
         $this->getJson('/api/fetch/requests')->assertUnauthorized();
     }
 
+    public function test_mobile_user_can_claim_another_users_fetch_request_once(): void
+    {
+        $requester = User::factory()->create(['name' => 'Jamie Lee']);
+        $fetchRequest = $requester->fetchRequests()->create([
+            'item_name' => 'Bluebook',
+            'details' => 'Needed for class.',
+            'delivery_location' => 'Main library',
+            'expires_at' => now()->addHour(),
+        ]);
+        $helper = User::factory()->create(['name' => 'Taylor Park']);
+
+        $this->actingAs($helper, 'sanctum')
+            ->postJson("/api/fetch/requests/{$fetchRequest->id}/claim")
+            ->assertOk()
+            ->assertJsonPath('data.claimed_by.id', $helper->id)
+            ->assertJsonPath('data.is_claimant', true)
+            ->assertJsonPath('data.can_claim', false);
+
+        $this->actingAs($requester, 'sanctum')
+            ->getJson('/api/fetch/requests')
+            ->assertOk()
+            ->assertJsonPath('data.0.claimed_by.name', 'Taylor Park')
+            ->assertJsonPath('data.0.is_owner', true)
+            ->assertJsonPath('data.0.can_claim', false);
+
+        $this->actingAs($requester, 'sanctum')
+            ->getJson('/api/fetch/requests/updates?after='.$fetchRequest->id.'&changed_after='.urlencode(now()->subMinute()->toIso8601String()))
+            ->assertOk()
+            ->assertJsonPath('changed.0.claimed_by.id', $helper->id);
+
+        $this->actingAs(User::factory()->create(), 'sanctum')
+            ->postJson("/api/fetch/requests/{$fetchRequest->id}/claim")
+            ->assertStatus(409)
+            ->assertJsonPath('message', 'This fetch request has already been claimed.');
+    }
+
+    public function test_fetch_delivery_requires_the_claimant_and_receipt_requires_the_requester(): void
+    {
+        $requester = User::factory()->create(['name' => 'Jamie Lee']);
+        $fetchRequest = $requester->fetchRequests()->create([
+            'item_name' => 'Bluebook',
+            'details' => 'Needed for class.',
+            'delivery_location' => 'Main library',
+            'expires_at' => now()->addHour(),
+        ]);
+        $helper = User::factory()->create(['name' => 'Taylor Park']);
+        $fetchRequest->claimBy($helper);
+
+        $this->actingAs($requester, 'sanctum')
+            ->postJson("/api/fetch/requests/{$fetchRequest->id}/delivered")
+            ->assertStatus(409)
+            ->assertJsonPath('message', 'Only the person who claimed this fetch can mark it delivered.');
+
+        $this->actingAs($requester, 'sanctum')
+            ->postJson("/api/fetch/requests/{$fetchRequest->id}/received")
+            ->assertStatus(409)
+            ->assertJsonPath('message', 'The fetch person must mark the item delivered first.');
+
+        $this->actingAs($helper, 'sanctum')
+            ->postJson("/api/fetch/requests/{$fetchRequest->id}/delivered")
+            ->assertOk()
+            ->assertJsonPath('data.can_mark_delivered', false)
+            ->assertJsonPath('data.delivered_at', fn ($value) => is_string($value));
+
+        $this->actingAs($helper, 'sanctum')
+            ->postJson("/api/fetch/requests/{$fetchRequest->id}/received")
+            ->assertStatus(409)
+            ->assertJsonPath('message', 'Only the person who posted this fetch can confirm receipt.');
+
+        $this->actingAs($requester, 'sanctum')
+            ->postJson("/api/fetch/requests/{$fetchRequest->id}/received")
+            ->assertOk()
+            ->assertJsonPath('data.received_at', fn ($value) => is_string($value))
+            ->assertJsonPath('data.can_confirm_received', false);
+
+        $this->getJson('/api/fetch/requests')
+            ->assertOk()
+            ->assertJsonCount(0, 'data')
+            ->assertJsonPath('archived.0.id', $fetchRequest->id)
+            ->assertJsonPath('archived.0.item_name', 'Bluebook');
+
+        $this->actingAs(User::factory()->create(), 'sanctum')
+            ->getJson('/api/fetch/requests')
+            ->assertOk()
+            ->assertJsonCount(0, 'archived');
+    }
+
     public function test_guest_can_contact_support_and_password_reset_tokens_work_in_the_mobile_api(): void
     {
         $contact = $this->postJson('/api/support/contact', [

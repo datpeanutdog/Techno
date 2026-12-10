@@ -80,6 +80,18 @@ export function NavigationDrawerProvider({ children }: { children: ReactNode }) 
       return;
     }
 
+    let activeProfile = profile;
+    if (!activeProfile) {
+      activeProfile = (await requestJson<UserProfile>('/auth/me')).data;
+      setProfile(activeProfile);
+    }
+
+    if (activeProfile.role === 'admin') {
+      previousUnreadCounts.current = null;
+      setUnreadCount(0);
+      return;
+    }
+
     const conversations = (await requestJson<Conversation[]>('/conversations')).data;
     const nextUnreadCount = unreadMessageCount(conversations);
     const previousCounts = previousUnreadCounts.current;
@@ -114,7 +126,7 @@ export function NavigationDrawerProvider({ children }: { children: ReactNode }) 
     previousUnreadCounts.current = Object.fromEntries(
       conversations.map((conversation) => [conversation.id, conversation.unread_messages_count]),
     );
-  }, []);
+  }, [profile]);
 
   useEffect(() => {
     let active = true;
@@ -153,11 +165,16 @@ export function NavigationDrawerProvider({ children }: { children: ReactNode }) 
           return;
         }
 
-        void refreshUnreadCount(false).catch(() => {
-          setError('Your inbox could not be refreshed.');
-        });
         const result = await requestJson<UserProfile>('/auth/me');
         setProfile(result.data);
+        if (result.data.role === 'admin') {
+          previousUnreadCounts.current = null;
+          setUnreadCount(0);
+        } else {
+          void refreshUnreadCount(false).catch(() => {
+            setError('Your inbox could not be refreshed.');
+          });
+        }
       } catch {
         setError('Your profile could not be loaded. Please try again.');
       } finally {
@@ -170,10 +187,11 @@ export function NavigationDrawerProvider({ children }: { children: ReactNode }) 
     setVisible(false);
   }, []);
 
-  const navigate = useCallback((path: '/account' | '/messages' | '/sell' | '/support' | '/settings' | '/contact-support' | '/fetch' | '/admin' | '/', mode?: 'rent' | 'sale' | 'saved') => {
+  const navigate = useCallback((path: '/account' | '/messages' | '/sell' | '/support' | '/settings' | '/contact-support' | '/fetch' | '/admin' | '/', mode?: 'rent' | 'sale' | 'saved' | 'reports' | 'appeals' | 'users') => {
     closeDrawer();
     if (path === '/admin') {
-      router.push('/admin/index');
+      const section = mode === 'reports' || mode === 'appeals' || mode === 'users' ? mode : 'dashboard';
+      router.push({ pathname: '/admin', params: { section } });
       return;
     }
     if (path === '/' && mode) {
@@ -233,7 +251,7 @@ export function NavigationDrawerProvider({ children }: { children: ReactNode }) 
             <ScrollView contentContainerStyle={drawerStyles.content} showsVerticalScrollIndicator={false}>
               <Pressable
                 accessibilityRole="button"
-                onPress={() => navigate('/account')}
+                onPress={() => navigate(profile?.role === 'admin' ? '/admin' : '/account')}
                 style={({ pressed }) => [drawerStyles.profileHeader, pressed && drawerStyles.pressed]}
               >
                 {loadingProfile ? (
@@ -254,34 +272,39 @@ export function NavigationDrawerProvider({ children }: { children: ReactNode }) 
                     {profile?.name ?? 'Your profile'}
                   </Text>
                   <Text style={drawerStyles.profileAction}>
-                    Customize your profile  ›
+                    {profile?.role === 'admin' ? 'Admin account  ›' : 'Customize your profile  ›'}
                   </Text>
                 </View>
                 <Text style={drawerStyles.profileArrow}>›</Text>
               </Pressable>
 
-              <Text style={drawerStyles.sectionLabel}>Your Pasabuy</Text>
-              <DrawerLink icon="⌕" label="Browse marketplace" onPress={() => navigate('/', 'sale')} />
-              <DrawerLink icon="↗" label="Browse rentals" onPress={() => navigate('/', 'rent')} />
-              <DrawerLink icon="♡" label="Saved finds" onPress={() => navigate('/', 'saved')} />
-              <DrawerLink icon="＋" label="List an item" onPress={() => navigate('/sell')} />
-              <DrawerLink icon="⌖" label="Fetch request board" onPress={() => navigate('/fetch')} />
-              <DrawerLink icon="⚙" label="Settings" onPress={() => navigate('/settings')} />
-              <DrawerLink
-                badge={unreadCount}
-                icon="✉"
-                label="Message inbox"
-                onPress={() => navigate('/messages')}
-              />
-              <DrawerLink
-                icon="?"
-                label="Report an account"
-                onPress={() => navigate('/support')}
-              />
-              <DrawerLink icon="✉" label="Contact support" onPress={() => navigate('/contact-support')} />
               {profile?.role === 'admin' ? (
-                <DrawerLink icon="⚙" label="Admin tools" onPress={() => navigate('/admin')} />
-              ) : null}
+                <>
+                  <Text style={drawerStyles.sectionLabel}>Admin workspace</Text>
+                  <DrawerLink icon="▦" label="Operations dashboard" onPress={() => navigate('/admin')} />
+                  <DrawerLink icon="?" label="Support reports" onPress={() => navigate('/admin', 'reports')} />
+                  <DrawerLink icon="↗" label="Suspension appeals" onPress={() => navigate('/admin', 'appeals')} />
+                  <DrawerLink icon="♙" label="Manage users" onPress={() => navigate('/admin', 'users')} />
+                </>
+              ) : (
+                <>
+                  <Text style={drawerStyles.sectionLabel}>Your Pasabuy</Text>
+                  <DrawerLink icon="⌕" label="Browse marketplace" onPress={() => navigate('/', 'sale')} />
+                  <DrawerLink icon="↗" label="Browse rentals" onPress={() => navigate('/', 'rent')} />
+                  <DrawerLink icon="♡" label="Saved finds" onPress={() => navigate('/', 'saved')} />
+                  <DrawerLink icon="＋" label="List an item" onPress={() => navigate('/sell')} />
+                  <DrawerLink icon="⌖" label="Fetch request board" onPress={() => navigate('/fetch')} />
+                  <DrawerLink icon="⚙" label="Settings" onPress={() => navigate('/settings')} />
+                  <DrawerLink
+                    badge={unreadCount}
+                    icon="✉"
+                    label="Message inbox"
+                    onPress={() => navigate('/messages')}
+                  />
+                  <DrawerLink icon="?" label="Report an account" onPress={() => navigate('/support')} />
+                  <DrawerLink icon="✉" label="Contact support" onPress={() => navigate('/contact-support')} />
+                </>
+              )}
 
               {error ? <Text style={drawerStyles.error}>{error}</Text> : null}
             </ScrollView>

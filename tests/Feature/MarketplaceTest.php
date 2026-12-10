@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Listing;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Tests\TestCase;
 
 class MarketplaceTest extends TestCase
@@ -51,6 +52,7 @@ class MarketplaceTest extends TestCase
             ->assertSee('Post campus listing')
             ->assertDontSee('Make campus life easier')
             ->assertDontSee('Pass a school find')
+            ->assertDontSee('Posted by')
             ->assertSee('<option value="hour"', false)
             ->assertSee('List an item')
             ->assertDontSee('>Sell</span>', false)
@@ -271,6 +273,7 @@ class MarketplaceTest extends TestCase
 
     public function test_signed_in_user_can_create_a_sale_listing(): void
     {
+        $this->travelTo(Carbon::parse('2026-01-01 12:00:00'));
         $user = User::factory()->create(['name' => 'Jamie Lee']);
         $response = $this->actingAs($user)->post(route('listings.store'), [
             'title' => 'A lovely old engineering text',
@@ -290,7 +293,81 @@ class MarketplaceTest extends TestCase
             'seller_initials' => 'JL',
             'seller_name' => 'Jamie Lee',
             'user_id' => $user->id,
+            'price_locked_until' => now()->addDay()->toDateTimeString(),
         ]);
+    }
+
+    public function test_listing_price_is_locked_for_one_day_but_other_fields_remain_editable(): void
+    {
+        $this->travelTo(Carbon::parse('2026-01-01 12:00:00'));
+        $owner = User::factory()->create(['name' => 'Jamie Lee']);
+        $this->actingAs($owner)->post(route('listings.store'), [
+            'title' => 'A campus textbook',
+            'description' => 'First description.',
+            'price' => 100,
+            'type' => 'sale',
+            'category' => 'Books & Notes',
+            'location' => 'Main campus',
+        ])->assertRedirect();
+        $listing = $owner->listings()->firstOrFail();
+        $lockedUntil = $listing->price_locked_until;
+
+        $this->actingAs($owner)
+            ->get(route('my-listings.edit', $listing))
+            ->assertOk()
+            ->assertSee('Price changes are on cooldown')
+            ->assertSee('disabled', false);
+
+        $this->actingAs($owner)->put(route('my-listings.update', $listing), [
+            'title' => 'Updated textbook title',
+            'description' => 'Updated details.',
+            'price' => 125,
+            'type' => 'rent',
+            'rent_period' => 'week',
+            'category' => 'Books & Notes',
+            'location' => 'Library entrance',
+        ])->assertSessionHasErrors('price');
+
+        $this->assertDatabaseHas('listings', [
+            'id' => $listing->id,
+            'title' => 'A campus textbook',
+            'price' => '100.00',
+            'type' => 'sale',
+        ]);
+
+        $this->actingAs($owner)->put(route('my-listings.update', $listing), [
+            'title' => 'Updated textbook title',
+            'description' => 'Updated details.',
+            'price' => 100,
+            'type' => 'rent',
+            'rent_period' => 'week',
+            'category' => 'Books & Notes',
+            'location' => 'Library entrance',
+        ])->assertRedirect(route('listings.show', $listing->fresh()));
+
+        $this->assertDatabaseHas('listings', [
+            'id' => $listing->id,
+            'title' => 'Updated textbook title',
+            'price' => '100.00',
+            'type' => 'rent',
+            'rent_period' => 'week',
+            'location' => 'Library entrance',
+        ]);
+        $this->assertTrue($lockedUntil->equalTo($listing->fresh()->price_locked_until));
+
+        $this->travelTo($lockedUntil);
+        $this->actingAs($owner)->put(route('my-listings.update', $listing), [
+            'title' => 'Updated textbook title',
+            'description' => 'Updated details.',
+            'price' => 125,
+            'type' => 'rent',
+            'rent_period' => 'week',
+            'category' => 'Books & Notes',
+            'location' => 'Library entrance',
+        ])->assertRedirect(route('listings.show', $listing->fresh()));
+
+        $this->assertSame('125.00', $listing->fresh()->price);
+        $this->assertTrue(now()->addDay()->equalTo($listing->fresh()->price_locked_until));
     }
 
     public function test_signed_in_user_can_create_a_rental_listing_with_a_period(): void
@@ -476,6 +553,8 @@ class MarketplaceTest extends TestCase
             'seller_name' => $owner->name,
             'seller_initials' => 'JL',
         ]);
+        $listing->price_locked_until = now()->subSecond();
+        $listing->save();
 
         $this->actingAs($owner)->put(route('my-listings.update', $listing), [
             'title' => 'Updated textbook',

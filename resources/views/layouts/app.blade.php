@@ -20,6 +20,7 @@
 </head>
 @php($hasSidebar = auth()->check() && ! request()->routeIs('login', 'register', 'password.*', 'account.suspension.*'))
 @php($isLandingPage = ! auth()->check() && request()->routeIs('marketplace.index'))
+@php($isAdmin = auth()->check() && auth()->user()->isAdmin())
 <body
     @auth
         @if (! auth()->user()->isSuspended())
@@ -31,7 +32,7 @@
         @if ($hasSidebar)
             <aside class="site-sidebar" id="site-sidebar" aria-label="Site navigation">
                 <div class="sidebar-heading">
-                    <a class="brand sidebar-brand" href="{{ route('marketplace.index') }}" aria-label="Pasabuy home">
+                    <a class="brand sidebar-brand" href="{{ $isAdmin ? route('admin.dashboard') : route('marketplace.index') }}" aria-label="Pasabuy home">
                         <span class="brand-mark" aria-hidden="true">
                             <svg viewBox="0 0 32 32" fill="none">
                                 <path d="M7 11h18l-1.6 14H8.6L7 11Z" fill="currentColor"/>
@@ -50,7 +51,7 @@
                 </div>
 
                 @auth
-                    <a class="sidebar-profile-link" href="{{ route('profile.edit') }}" @if (request()->routeIs('profile.edit')) aria-current="page" @endif>
+                    <a class="sidebar-profile-link" href="{{ $isAdmin ? route('admin.dashboard') : route('profile.edit') }}" @if (request()->routeIs('profile.edit', 'admin.dashboard')) aria-current="page" @endif>
                         @if (auth()->user()->avatar_url)
                             <img class="sidebar-profile-avatar" src="{{ auth()->user()->avatar_url }}" alt="" aria-hidden="true">
                         @else
@@ -60,7 +61,24 @@
                     </a>
                 @endauth
 
-                <nav class="main-nav" aria-label="Main navigation">
+                @if ($isAdmin)
+                    <p class="sidebar-section-label">Operations</p>
+                    <nav class="main-nav admin-main-nav" aria-label="Admin navigation">
+                        <a class="{{ request()->routeIs('admin.dashboard') ? 'is-active' : '' }}" href="{{ route('admin.dashboard') }}" @if (request()->routeIs('admin.dashboard')) aria-current="page" @endif>
+                            <span>Dashboard</span>
+                        </a>
+                        <a class="{{ request()->routeIs('admin.support-reports.*') ? 'is-active' : '' }}" href="{{ route('admin.support-reports.index') }}" @if (request()->routeIs('admin.support-reports.*')) aria-current="page" @endif>
+                            <span>Support reports</span>
+                        </a>
+                        <a class="{{ request()->routeIs('admin.suspension-appeals.*') ? 'is-active' : '' }}" href="{{ route('admin.suspension-appeals.index') }}" @if (request()->routeIs('admin.suspension-appeals.*')) aria-current="page" @endif>
+                            <span>Suspension appeals</span>
+                        </a>
+                        <a class="{{ request()->routeIs('admin.users.*') ? 'is-active' : '' }}" href="{{ route('admin.users.index') }}" @if (request()->routeIs('admin.users.*')) aria-current="page" @endif>
+                            <span>Manage users</span>
+                        </a>
+                    </nav>
+                @else
+                    <nav class="main-nav" aria-label="Main navigation">
                     <a class="{{ request()->routeIs('marketplace.index') && request('view') !== 'saved' && request('mode') !== 'rent' ? 'is-active' : '' }}" href="{{ route('marketplace.index', ['mode' => 'sale']) }}#discover" @if (request()->routeIs('marketplace.index') && request('view') !== 'saved' && request('mode') !== 'rent') aria-current="page" @endif>
                         <span>Buy</span>
                     </a>
@@ -73,11 +91,13 @@
                     <a class="{{ request()->routeIs('marketplace.index') && request('view') === 'saved' ? 'is-active' : '' }}" href="{{ route('marketplace.index', ['view' => 'saved']) }}#discover" data-saved-link @if (request()->routeIs('marketplace.index') && request('view') === 'saved') aria-current="page" @endif>
                         <span>Save for later</span>
                     </a>
-                </nav>
+                    </nav>
+                @endif
 
                 @auth
-                    <p class="sidebar-section-label">Your account</p>
-                    <nav class="account-nav" aria-label="Account navigation">
+                    @unless ($isAdmin)
+                        <p class="sidebar-section-label">Your account</p>
+                        <nav class="account-nav" aria-label="Account navigation">
                         <a href="{{ route('my-listings') }}" @if (request()->routeIs('my-listings')) aria-current="page" @endif>
                             <span>Manage Listing</span>
                         </a>
@@ -90,18 +110,8 @@
                         <a class="support-nav-link" href="{{ route('support.reports.index') }}" @if (request()->routeIs('support.reports.index')) aria-current="page" @endif>
                             <span>Support</span>
                         </a>
-                        @if (auth()->user()->isAdmin())
-                            <a href="{{ route('admin.support-reports.index') }}" @if (request()->routeIs('admin.support-reports.*')) aria-current="page" @endif>
-                                <span>Admin</span>
-                            </a>
-                            <a href="{{ route('admin.users.index') }}" @if (request()->routeIs('admin.users.*')) aria-current="page" @endif>
-                                <span>Users</span>
-                            </a>
-                            <a href="{{ route('admin.suspension-appeals.index') }}" @if (request()->routeIs('admin.suspension-appeals.*')) aria-current="page" @endif>
-                                <span>Appeals</span>
-                            </a>
-                        @endif
-                    </nav>
+                        </nav>
+                    @endunless
                     <div class="sidebar-footer">
                         <form method="POST" action="{{ route('logout') }}">
                             @csrf
@@ -128,7 +138,7 @@
         <div class="site-content">
             <header class="site-header">
                 <div class="header-inner">
-                    <a class="brand header-brand" href="{{ route('marketplace.index') }}" aria-label="Pasabuy home">
+                    <a class="brand header-brand" href="{{ $isAdmin ? route('admin.dashboard') : route('marketplace.index') }}" aria-label="Pasabuy home">
                         <span class="brand-mark" aria-hidden="true">
                             <svg viewBox="0 0 32 32" fill="none">
                                 <path d="M7 11h18l-1.6 14H8.6L7 11Z" fill="currentColor"/>
@@ -144,7 +154,7 @@
                                 <path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
                             </svg>
                         </button>
-                        @unless (request()->routeIs('marketplace.index', 'fetch.*', 'conversations.*', 'my-listings', 'profile.*', 'settings.*', 'support.reports.*'))
+                        @unless ($isAdmin || request()->routeIs('marketplace.index', 'fetch.*', 'conversations.*', 'my-listings', 'profile.*', 'settings.*', 'support.reports.*', 'admin.*'))
                             <a class="button button-navy header-sell" href="{{ route('listings.create') }}">
                                 <span aria-hidden="true">＋</span> List an item
                             </a>
