@@ -19,12 +19,14 @@ export default function FetchScreen() {
   const { mode } = useAppTheme();
   const [requests, setRequests] = useState<FetchRequest[]>([]);
   const [dashboard, setDashboard] = useState<FetchDashboard>({ accepted: [], posted: [] });
+  const [archivedRequests, setArchivedRequests] = useState<FetchRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [activeActionId, setActiveActionId] = useState<string | null>(null);
   const [nowTimestamp, setNowTimestamp] = useState(0);
   const latestId = useRef(0);
+  const latestChangedAt = useRef(new Date().toISOString());
 
   const loadDashboard = useCallback(async () => {
     const result = await requestJson<FetchDashboard>('/fetch/requests/mine');
@@ -39,27 +41,47 @@ export default function FetchScreen() {
       }
 
       if (refreshOnly) {
-        const updates = await requestJson<FetchRequest[]>(`/fetch/requests/updates?after=${latestId.current}`);
-        const incoming = updates.data;
+        const updates = await requestJson<FetchRequest[]>(
+          `/fetch/requests/updates?after=${latestId.current}&changed_after=${encodeURIComponent(latestChangedAt.current)}`,
+        );
+        const incoming = [...updates.data, ...(updates.changed ?? [])];
         const availableIds = new Set((updates.available_ids ?? []).map(String));
-        if (incoming.length) {
-          latestId.current = Math.max(latestId.current, ...incoming.map((item) => Number(item.id)));
-          setRequests((current) => [...incoming, ...current]
+        const newlyArchived = incoming.filter((item) => item.is_owner && item.received_at !== null);
+        if (newlyArchived.length > 0) {
+          setArchivedRequests((current) => {
+            const byId = new Map(current.map((item) => [String(item.id), item]));
+            newlyArchived.forEach((item) => byId.set(String(item.id), item));
+            return [...byId.values()].slice(0, 30);
+          });
+        }
+        setRequests((current) => {
+          const byId = new Map(current.map((item) => [String(item.id), item]));
+          incoming.forEach((item) => byId.set(String(item.id), item));
+
+          return [...byId.values()]
             .filter((item) => (
               availableIds.has(String(item.id))
-              && new Date(item.expires_at).getTime() > Date.now()
+              && (new Date(item.expires_at).getTime() > Date.now()
+                || (item.claimed_by !== null && item.received_at === null))
             ))
-            .slice(0, 30));
-        } else {
-          setRequests((current) => current.filter((item) => (
-            availableIds.has(String(item.id))
-            && new Date(item.expires_at).getTime() > Date.now()
-          )));
+            .sort((left, right) => Number(right.id) - Number(left.id))
+            .slice(0, 30);
+        });
+        if (updates.data.length > 0) {
+          latestId.current = Math.max(latestId.current, ...updates.data.map((item) => Number(item.id)));
+        }
+        if (updates.server_time) {
+          latestChangedAt.current = updates.server_time;
         }
       } else {
         const result = await requestJson<FetchRequest[]>('/fetch/requests');
         setRequests(result.data);
+        setArchivedRequests(result.archived ?? []);
         latestId.current = result.data.reduce((latest, item) => Math.max(latest, Number(item.id)), 0);
+        latestChangedAt.current = result.server_time ?? result.data.reduce(
+          (latest, item) => item.updated_at > latest ? item.updated_at : latest,
+          new Date().toISOString(),
+        );
       }
       await loadDashboard();
       setNowTimestamp(Date.now());
@@ -251,6 +273,23 @@ export default function FetchScreen() {
                   </View>
                 );
               })}
+            </View>
+          ) : null}
+          {archivedRequests.length > 0 ? (
+            <View style={styles.fetchDashboardSection}>
+              <Text style={styles.fetchDashboardHeading}>Completed Fetch archive</Text>
+              {archivedRequests.map((request) => (
+                <View key={`archived-${request.id}`} style={styles.fetchDashboardCard}>
+                  <Text style={styles.fetchRequestTitle}>{request.item_name}</Text>
+                  <Text style={styles.fetchRequester}>
+                    Fetched by {request.claimed_by?.name ?? 'another student'}
+                  </Text>
+                  <Text style={styles.fetchDetails}>{request.details}</Text>
+                  <Text style={styles.fetchMeta}>
+                    Received {request.received_at ? formatFetchTime(request.received_at) : 'completed'}
+                  </Text>
+                </View>
+              ))}
             </View>
           ) : null}
           {requests.map((request) => (

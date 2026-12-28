@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class Listing extends Model
 {
@@ -38,6 +39,7 @@ class Listing extends Model
             'seller_rating' => 'decimal:1',
             'featured' => 'boolean',
             'is_available' => 'boolean',
+            'price_locked_until' => 'datetime',
         ];
     }
 
@@ -72,6 +74,21 @@ class Listing extends Model
     {
         static::creating(function (Listing $listing): void {
             $listing->slug ??= Str::slug($listing->title).'-'.Str::lower(Str::random(6));
+            $listing->price_locked_until ??= now()->addDay();
+        });
+
+        static::updating(function (Listing $listing): void {
+            if (! $listing->isDirty('price')) {
+                return;
+            }
+
+            if ($listing->price_locked_until?->isFuture()) {
+                throw ValidationException::withMessages([
+                    'price' => 'This price is locked until '.$listing->price_locked_until->format('M j, Y \a\t g:i A').'.',
+                ]);
+            }
+
+            $listing->price_locked_until = now()->addDay();
         });
 
         static::deleting(function (Listing $listing): void {

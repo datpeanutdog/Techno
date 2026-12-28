@@ -128,6 +128,12 @@ export default function AccountScreen() {
       campus.current = profile.data.campus ?? '';
       avatarUrl.current = getExternalAvatarUrl(profile.data.avatar_url);
 
+      if (profile.data.role === 'admin') {
+        setListings([]);
+        setError('');
+        return profile.data;
+      }
+
       const mine = await requestJson<Listing[]>('/my-listings');
       setListings(mine.data);
       setError('');
@@ -186,8 +192,10 @@ export default function AccountScreen() {
       setNameFromProfile(result.data);
 
       setMessage(mode === 'register' ? result.message ?? 'Your account is ready.' : 'You are signed in.');
-      await loadAccount();
-      if (!resumeDestination()) {
+      const account = await loadAccount();
+      if (account?.role === 'admin') {
+        router.replace('/admin');
+      } else if (!resumeDestination()) {
         router.replace('/');
       }
     } catch (issue) {

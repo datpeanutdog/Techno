@@ -1,4 +1,4 @@
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useState } from 'react';
 import {
@@ -18,9 +18,23 @@ import { getAuthToken, requestJson } from '../../src/lib/api';
 import { MenuButton } from '../../src/components/NavigationDrawer';
 import { useAppTheme } from '../../src/lib/theme';
 
-type AdminSection = 'users' | 'reports' | 'appeals';
+type AdminSection = 'dashboard' | 'users' | 'reports' | 'appeals';
 type AppealTab = 'active' | 'resolved';
 type PageMeta = { current_page: number; last_page: number; total: number };
+type DashboardTrend = { label: string; count: number };
+type AdminDashboard = {
+  metrics: {
+    total_users: number;
+    total_listings: number;
+    available_listings: number;
+    active_fetch_requests: number;
+    pending_reports: number;
+    active_appeals: number;
+    suspended_accounts: number;
+  };
+  user_signups: DashboardTrend[];
+  new_listings: DashboardTrend[];
+};
 
 type AdminUser = {
   id: number;
@@ -76,13 +90,16 @@ const EMPTY_META: PageMeta = { current_page: 1, last_page: 1, total: 0 };
 
 export default function AdminScreen() {
   const { mode } = useAppTheme();
-  const [section, setSection] = useState<AdminSection>('reports');
+  const { section: routeSection } = useLocalSearchParams<{ section?: string }>();
+  const [selectedSection, setSelectedSection] = useState<AdminSection>('dashboard');
+  const section = isAdminSection(routeSection) ? routeSection : selectedSection;
   const [appealTab, setAppealTab] = useState<AppealTab>('active');
   const [page, setPage] = useState(1);
   const [meta, setMeta] = useState(EMPTY_META);
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [reports, setReports] = useState<AdminReport[]>([]);
   const [appeals, setAppeals] = useState<AdminAppeal[]>([]);
+  const [dashboard, setDashboard] = useState<AdminDashboard | null>(null);
   const [selectedReport, setSelectedReport] = useState<AdminReport | null>(null);
   const [selectedAppeal, setSelectedAppeal] = useState<AdminAppeal | null>(null);
   const [reportStatus, setReportStatus] = useState('reviewed');
@@ -102,7 +119,10 @@ export default function AdminScreen() {
         return;
       }
 
-      if (section === 'users') {
+      if (section === 'dashboard') {
+        const result = await requestJson<AdminDashboard>('/admin/dashboard');
+        setDashboard(result.data);
+      } else if (section === 'users') {
         const result = await requestJson<AdminUser[]>(`/admin/users?page=${page}`);
         setUsers(result.data);
         setMeta(result.meta ?? EMPTY_META);
@@ -127,7 +147,8 @@ export default function AdminScreen() {
   }, [loadSection]));
 
   const chooseSection = (next: AdminSection) => {
-    setSection(next);
+    setSelectedSection(next);
+    router.setParams({ section: next });
     setPage(1);
     setSelectedReport(null);
     setSelectedAppeal(null);
@@ -248,22 +269,20 @@ export default function AdminScreen() {
     }
   };
 
-  const title = section === 'users' ? 'Manage users' : section === 'reports' ? 'Support reports' : `${appealTab === 'active' ? 'Active' : 'Resolved'} appeals`;
+  const title = section === 'dashboard' ? 'Operations dashboard' : section === 'users' ? 'Manage users' : section === 'reports' ? 'Support reports' : `${appealTab === 'active' ? 'Active' : 'Resolved'} appeals`;
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
       <View style={styles.app}>
         <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
         <View style={styles.header}>
-          <Pressable onPress={() => router.back()} style={styles.backButton}>
-            <Text style={styles.backButtonText}>‹  Back</Text>
-          </Pressable>
-          <Text style={styles.headerRouteTitle}>Admin tools</Text>
+          <Text style={styles.headerRouteTitle}>Admin operations</Text>
           <MenuButton />
         </View>
         <ScrollView contentContainerStyle={{ padding: 16, gap: 14 }}>
           <Text style={styles.formHeading}>{title}</Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            <SectionButton active={section === 'dashboard'} label="Overview" onPress={() => chooseSection('dashboard')} />
             <SectionButton active={section === 'reports'} label="Reports" onPress={() => chooseSection('reports')} />
             <SectionButton active={section === 'appeals'} label="Suspension appeals" onPress={() => chooseSection('appeals')} />
             <SectionButton active={section === 'users'} label="Users" onPress={() => chooseSection('users')} />
@@ -277,6 +296,21 @@ export default function AdminScreen() {
           {error ? <Text style={styles.formError}>{error}</Text> : null}
           {notice ? <Text style={styles.formSubheading}>{notice}</Text> : null}
           {loading ? <ActivityIndicator color={COLORS.goldDark} /> : null}
+
+          {!loading && section === 'dashboard' && dashboard ? (
+            <View style={{ gap: 14 }}>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+                <MetricCard label="Total users" value={dashboard.metrics.total_users} detail="Registered accounts" />
+                <MetricCard label="Listings" value={dashboard.metrics.total_listings} detail={`${dashboard.metrics.available_listings} available`} />
+                <MetricCard label="Active Fetch requests" value={dashboard.metrics.active_fetch_requests} detail="Still in progress" />
+                <MetricCard label="Pending reports" value={dashboard.metrics.pending_reports} detail="Awaiting review" />
+                <MetricCard label="Active appeals" value={dashboard.metrics.active_appeals} detail="Awaiting decision" />
+                <MetricCard label="Suspended accounts" value={dashboard.metrics.suspended_accounts} detail="Currently restricted" />
+              </View>
+              <TrendChart title="New users" data={dashboard.user_signups} />
+              <TrendChart title="New listings" data={dashboard.new_listings} />
+            </View>
+          ) : null}
 
           {!loading && section === 'users' ? users.map((user) => (
             <View key={user.id} style={styles.formCard}>
@@ -379,11 +413,11 @@ export default function AdminScreen() {
             </View>
           ) : null}
 
-          {!loading && !((section === 'users' && users.length) || (section === 'reports' && (reports.length || selectedReport)) || (section === 'appeals' && (appeals.length || selectedAppeal))) ? (
+          {!loading && section !== 'dashboard' && !((section === 'users' && users.length) || (section === 'reports' && (reports.length || selectedReport)) || (section === 'appeals' && (appeals.length || selectedAppeal))) ? (
             <View style={styles.formCard}><Text style={styles.formSubheading}>No {section === 'reports' ? 'support reports' : section === 'appeals' ? appealTab + ' appeals' : 'accounts'} found.</Text></View>
           ) : null}
 
-          {!loading && !selectedReport && !selectedAppeal ? (
+          {!loading && section !== 'dashboard' && !selectedReport && !selectedAppeal ? (
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
               <Pressable disabled={page <= 1} onPress={() => setPage((current) => Math.max(1, current - 1))}><Text style={{ color: page <= 1 ? COLORS.muted : COLORS.goldDark }}>‹ Previous</Text></Pressable>
               <Text style={styles.formSubheading}>Page {meta.current_page} of {meta.last_page} · {meta.total} total</Text>
@@ -393,6 +427,47 @@ export default function AdminScreen() {
         </ScrollView>
       </View>
     </SafeAreaView>
+  );
+}
+
+function isAdminSection(value: string | undefined): value is AdminSection {
+  return value === 'dashboard' || value === 'users' || value === 'reports' || value === 'appeals';
+}
+
+function MetricCard({ label, value, detail }: { label: string; value: number; detail: string }) {
+  return (
+    <View style={[styles.formCard, { width: '48%', minHeight: 116, justifyContent: 'space-between', padding: 14 }]}>
+      <Text style={styles.formSubheading}>{label}</Text>
+      <Text style={[styles.formHeading, { fontSize: 26, marginVertical: 7 }]}>{value.toLocaleString()}</Text>
+      <Text style={styles.formSubheading}>{detail}</Text>
+    </View>
+  );
+}
+
+function TrendChart({ title, data }: { title: string; data: DashboardTrend[] }) {
+  const maximum = Math.max(1, ...data.map((item) => item.count));
+
+  return (
+    <View style={styles.formCard}>
+      <Text style={styles.formHeading}>{title}</Text>
+      <Text style={styles.formSubheading}>Last seven days</Text>
+      <View style={{ flexDirection: 'row', height: 145, alignItems: 'flex-end', gap: 8, marginTop: 16 }}>
+        {data.map((item) => (
+          <View key={item.label} style={{ flex: 1, height: '100%', alignItems: 'center', justifyContent: 'flex-end', gap: 5 }}>
+            <Text style={styles.formSubheading}>{item.count}</Text>
+            <View style={{
+              width: '70%',
+              height: `${Math.max(6, Math.round((item.count / maximum) * 100))}%`,
+              minHeight: 5,
+              borderTopLeftRadius: 4,
+              borderTopRightRadius: 4,
+              backgroundColor: COLORS.goldDark,
+            }} />
+            <Text style={styles.formSubheading}>{item.label}</Text>
+          </View>
+        ))}
+      </View>
+    </View>
   );
 }
 

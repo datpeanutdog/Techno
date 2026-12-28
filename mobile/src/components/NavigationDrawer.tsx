@@ -85,6 +85,18 @@ export function NavigationDrawerProvider({ children }: { children: ReactNode }) 
       return;
     }
 
+    let activeProfile = profile;
+    if (!activeProfile) {
+      activeProfile = (await requestJson<UserProfile>('/auth/me')).data;
+      setProfile(activeProfile);
+    }
+
+    if (activeProfile.role === 'admin') {
+      previousUnreadCounts.current = null;
+      setUnreadCount(0);
+      return;
+    }
+
     const conversations = (await requestJson<Conversation[]>('/conversations')).data;
     const nextUnreadCount = unreadMessageCount(conversations);
     const previousCounts = previousUnreadCounts.current;
@@ -119,7 +131,7 @@ export function NavigationDrawerProvider({ children }: { children: ReactNode }) 
     previousUnreadCounts.current = Object.fromEntries(
       conversations.map((conversation) => [conversation.id, conversation.unread_messages_count]),
     );
-  }, []);
+  }, [profile]);
 
   useEffect(() => {
     let active = true;
@@ -158,11 +170,16 @@ export function NavigationDrawerProvider({ children }: { children: ReactNode }) 
           return;
         }
 
-        void refreshUnreadCount(false).catch(() => {
-          setError('Your inbox could not be refreshed.');
-        });
         const result = await requestJson<UserProfile>('/auth/me');
         setProfile(result.data);
+        if (result.data.role === 'admin') {
+          previousUnreadCounts.current = null;
+          setUnreadCount(0);
+        } else {
+          void refreshUnreadCount(false).catch(() => {
+            setError('Your inbox could not be refreshed.');
+          });
+        }
       } catch {
         setError('Your profile could not be loaded. Please try again.');
       } finally {
@@ -175,10 +192,11 @@ export function NavigationDrawerProvider({ children }: { children: ReactNode }) 
     setVisible(false);
   }, []);
 
-  const navigate = useCallback((path: '/account' | '/messages' | '/sell' | '/support' | '/settings' | '/contact-support' | '/fetch' | '/admin' | '/', mode?: 'rent' | 'sale' | 'saved', section?: 'profile' | 'listings') => {
+  const navigate = useCallback((path: '/account' | '/messages' | '/sell' | '/support' | '/settings' | '/contact-support' | '/fetch' | '/admin' | '/', mode?: 'rent' | 'sale' | 'saved' | 'reports' | 'appeals' | 'users', section?: 'profile' | 'listings') => {
     closeDrawer();
     if (path === '/admin') {
-      router.push('/admin');
+      const adminSection = mode === 'reports' || mode === 'appeals' || mode === 'users' ? mode : 'dashboard';
+      router.push({ pathname: '/admin', params: { section: adminSection } });
       return;
     }
     if (path === '/account' && section) {
@@ -242,7 +260,7 @@ export function NavigationDrawerProvider({ children }: { children: ReactNode }) 
             <ScrollView contentContainerStyle={drawerStyles.content} showsVerticalScrollIndicator={false}>
               <Pressable
                 accessibilityRole="button"
-                onPress={() => navigate('/account', undefined, 'profile')}
+                onPress={() => navigate(profile?.role === 'admin' ? '/admin' : '/account', undefined, 'profile')}
                 style={({ pressed }) => [drawerStyles.profileHeader, pressed && drawerStyles.pressed]}
               >
                 {loadingProfile ? (
@@ -262,59 +280,43 @@ export function NavigationDrawerProvider({ children }: { children: ReactNode }) 
                   <Text style={drawerStyles.profileName} numberOfLines={1}>
                     {profile?.name ?? 'Your profile'}
                   </Text>
-                  <Text style={drawerStyles.profileAction}>View profile</Text>
+                  <Text style={drawerStyles.profileAction}>
+                    {profile?.role === 'admin' ? 'Admin account  ›' : 'Customize your profile  ›'}
+                  </Text>
                 </View>
               </Pressable>
 
-              <View style={drawerStyles.navSection}>
-                <Text style={drawerStyles.sectionLabel}>Explore</Text>
-                <DrawerLink
-                  active={isMarketplace && view !== 'saved' && mode !== 'rent'}
-                  label="Browse marketplace"
-                  onPress={() => navigate('/', 'sale')}
-                />
-                <DrawerLink
-                  active={isMarketplace && view !== 'saved' && mode === 'rent'}
-                  label="Browse rentals"
-                  onPress={() => navigate('/', 'rent')}
-                />
-                <DrawerLink
-                  active={isMarketplace && view === 'saved'}
-                  label="Saved finds"
-                  onPress={() => navigate('/', 'saved')}
-                />
-                <DrawerLink
-                  active={pathname === '/fetch' || pathname === '/fetch-create'}
-                  label="Fetch request board"
-                  onPress={() => navigate('/fetch')}
-                />
-              </View>
-
-              <View style={drawerStyles.navSection}>
-                <Text style={drawerStyles.sectionLabel}>Your account</Text>
-                <DrawerLink
-                  active={pathname === '/account' && section === 'listings'}
-                  label="Manage listings"
-                  onPress={() => navigate('/account', undefined, 'listings')}
-                />
-                <DrawerLink active={pathname === '/sell'} label="List an item" onPress={() => navigate('/sell')} />
-                <DrawerLink
-                  active={pathname.startsWith('/messages')}
-                  badge={unreadCount}
-                  label="Message inbox"
-                  onPress={() => navigate('/messages')}
-                />
-                <DrawerLink active={pathname === '/settings'} label="Settings" onPress={() => navigate('/settings')} />
-              </View>
-
-              <View style={drawerStyles.navSection}>
-                <Text style={drawerStyles.sectionLabel}>Help</Text>
-                <DrawerLink active={pathname === '/support'} label="Report an account" onPress={() => navigate('/support')} />
-                <DrawerLink active={pathname === '/contact-support'} label="Contact support" onPress={() => navigate('/contact-support')} />
-                {profile?.role === 'admin' ? (
-                  <DrawerLink active={pathname.startsWith('/admin')} label="Admin tools" onPress={() => navigate('/admin')} />
-                ) : null}
-              </View>
+              {profile?.role === 'admin' ? (
+                <>
+                  <Text style={drawerStyles.sectionLabel}>Admin workspace</Text>
+                  <DrawerLink active={pathname === '/admin' && !['reports', 'appeals', 'users'].includes(section ?? '')} label="Operations dashboard" onPress={() => navigate('/admin')} />
+                  <DrawerLink active={pathname === '/admin' && section === 'reports'} label="Support reports" onPress={() => navigate('/admin', 'reports')} />
+                  <DrawerLink active={pathname === '/admin' && section === 'appeals'} label="Suspension appeals" onPress={() => navigate('/admin', 'appeals')} />
+                  <DrawerLink active={pathname === '/admin' && section === 'users'} label="Manage users" onPress={() => navigate('/admin', 'users')} />
+                </>
+              ) : (
+                <>
+                  <View style={drawerStyles.navSection}>
+                    <Text style={drawerStyles.sectionLabel}>Explore</Text>
+                    <DrawerLink active={isMarketplace && view !== 'saved' && mode !== 'rent'} label="Browse marketplace" onPress={() => navigate('/', 'sale')} />
+                    <DrawerLink active={isMarketplace && view !== 'saved' && mode === 'rent'} label="Browse rentals" onPress={() => navigate('/', 'rent')} />
+                    <DrawerLink active={isMarketplace && view === 'saved'} label="Saved finds" onPress={() => navigate('/', 'saved')} />
+                    <DrawerLink active={pathname === '/fetch' || pathname === '/fetch-create'} label="Fetch request board" onPress={() => navigate('/fetch')} />
+                  </View>
+                  <View style={drawerStyles.navSection}>
+                    <Text style={drawerStyles.sectionLabel}>Your account</Text>
+                    <DrawerLink active={pathname === '/account' && section === 'listings'} label="Manage listings" onPress={() => navigate('/account', undefined, 'listings')} />
+                    <DrawerLink active={pathname === '/sell'} label="List an item" onPress={() => navigate('/sell')} />
+                    <DrawerLink active={pathname.startsWith('/messages')} badge={unreadCount} label="Message inbox" onPress={() => navigate('/messages')} />
+                    <DrawerLink active={pathname === '/settings'} label="Settings" onPress={() => navigate('/settings')} />
+                  </View>
+                  <View style={drawerStyles.navSection}>
+                    <Text style={drawerStyles.sectionLabel}>Help</Text>
+                    <DrawerLink active={pathname === '/support'} label="Report an account" onPress={() => navigate('/support')} />
+                    <DrawerLink active={pathname === '/contact-support'} label="Contact support" onPress={() => navigate('/contact-support')} />
+                  </View>
+                </>
+              )}
 
               {error ? <Text style={drawerStyles.error}>{error}</Text> : null}
             </ScrollView>

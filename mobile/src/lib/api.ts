@@ -34,6 +34,7 @@ export type Listing = {
   seller_initials: string;
   seller_rating: string | number;
   condition: string | null;
+  price_locked_until?: string | null;
   created_at: string;
   user?: Pick<UserProfile, 'id' | 'name' | 'bio' | 'campus' | 'avatar_url'> & {
     received_reviews_count?: number;
@@ -75,10 +76,18 @@ export type FetchRequest = {
   status: 'open' | 'accepted' | 'delivered' | 'completed';
   can_accept: boolean;
   accepted_at: string | null;
-  delivered_at: string | null;
   confirmed_at: string | null;
   requester: { id: number; name: string };
   accepted_by: { id: number; name: string } | null;
+  updated_at: string;
+  claimed_by: { id: number; name: string } | null;
+  delivered_at: string | null;
+  received_at: string | null;
+  is_owner: boolean;
+  is_claimant: boolean;
+  can_claim: boolean;
+  can_mark_delivered: boolean;
+  can_confirm_received: boolean;
 };
 
 export type FetchDashboard = {
@@ -92,6 +101,9 @@ export type ConversationThread = Conversation & {
 
 type ApiResponse<T> = {
   data: T;
+  archived?: FetchRequest[];
+  changed?: FetchRequest[];
+  server_time?: string;
   token?: string;
   categories?: string[];
   message?: string;

@@ -25,6 +25,7 @@ class FetchRequestWorkflow
 
             if (
                 $lockedRequest->status !== FetchRequest::STATUS_OPEN
+                || $lockedRequest->claimed_by_id !== null
                 || $lockedRequest->effectiveExpiresAt()->lessThanOrEqualTo(now())
                 || $lockedRequest->effectiveDeliveryDeadline()->lessThanOrEqualTo(now())
             ) {
